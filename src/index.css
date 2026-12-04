@@ -1,0 +1,43 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-sans: 'Plus Jakarta Sans', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --color-studio-base: #0a0c10;
+  --color-studio-panel: #12151c;
+  --color-studio-surface: #181c26;
+  --color-studio-border: #232938;
+}
+
+/* Custom Studio Scrollbar */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: #0d0f15;
+}
+::-webkit-scrollbar-thumb {
+  background: #232938;
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #374151;
+}
+
+/* Range input styling for audio sliders */
+input[type="range"] {
+  accent-color: #f59e0b;
+}
+
+/* Glow effects for active audio meters */
+.meter-glow-amber {
+  box-shadow: 0 0 12px rgba(245, 158, 11, 0.45);
+}
+.meter-glow-green {
+  box-shadow: 0 0 12px rgba(16, 185, 129, 0.4);
+}
+.meter-glow-red {
+  box-shadow: 0 0 12px rgba(239, 68, 68, 0.5);
+}

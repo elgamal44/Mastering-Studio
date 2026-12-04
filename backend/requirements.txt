@@ -1,0 +1,10 @@
+fastapi>=0.115.0
+uvicorn[standard]>=0.30.0
+librosa>=0.10.2
+soundfile>=0.12.1
+pyloudnorm>=0.1.1
+mutagen>=1.47.0
+numpy>=1.26.4
+scipy>=1.13.0
+sqlmodel>=0.0.22
+pydantic>=2.7.0
