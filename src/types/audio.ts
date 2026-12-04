@@ -87,3 +87,23 @@ export interface BackendHealth {
     ffprobe_path: string | null;
   };
 }
+
+export interface EqBandConfig {
+  id: number;
+  name: string;
+  type: BiquadFilterType;
+  frequency: number;
+  gain: number;
+  q: number;
+  enabled: boolean;
+  color: string;
+}
+
+export interface MasterEqSettings {
+  bands: EqBandConfig[];
+  bypass: boolean;
+  preampGain: number;
+  outputGain: number;
+  stereoWidth: number;
+}
+

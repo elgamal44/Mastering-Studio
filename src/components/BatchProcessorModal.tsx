@@ -1,6 +1,6 @@
 import React, { useState } from 'react';
 import { X, Layers, Download, CheckCircle2, AlertCircle, RefreshCw } from 'lucide-react';
-import { BatchProcessItem, TrackAnalysis } from '../types/audio';
+import { BatchProcessItem, TrackAnalysis, MasterEqSettings } from '../types/audio';
 import { processAudioBufferOffline } from '../services/audioDsp';
 import { api } from '../services/apiClient';
 
@@ -9,6 +9,7 @@ interface BatchProcessorModalProps {
   onClose: () => void;
   tracks: TrackAnalysis[];
   isBackendConnected: boolean;
+  masterEq?: MasterEqSettings;
 }
 
 export const BatchProcessorModal: React.FC<BatchProcessorModalProps> = ({
@@ -16,11 +17,13 @@ export const BatchProcessorModal: React.FC<BatchProcessorModalProps> = ({
   onClose,
   tracks,
   isBackendConnected,
+  masterEq,
 }) => {
   const [targetFormat, setTargetFormat] = useState<'wav' | 'flac' | 'mp3'>('wav');
   const [sampleRate, setSampleRate] = useState<44100 | 48000 | 96000>(44100);
   const [normalizeLufs, setNormalizeLufs] = useState<number | null>(-14.0);
   const [trimSilence, setTrimSilence] = useState(true);
+  const [applyMasterEq, setApplyMasterEq] = useState(true);
   const [outputDir, setOutputDir] = useState('C:\\EslamStudio\\Mastered_Outputs');
   const [isProcessing, setIsProcessing] = useState(false);
   const [jobs, setJobs] = useState<BatchProcessItem[]>([]);
@@ -91,6 +94,7 @@ export const BatchProcessorModal: React.FC<BatchProcessorModalProps> = ({
             sampleRate,
             normalizeLufs,
             trimSilence,
+            masterEq: applyMasterEq ? masterEq : undefined,
           });
 
           const downloadUrl = URL.createObjectURL(res.downloadBlob);
@@ -256,6 +260,31 @@ export const BatchProcessorModal: React.FC<BatchProcessorModalProps> = ({
               />
             </button>
           </div>
+
+          {/* Master EQ Render Toggle */}
+          {masterEq && !masterEq.bypass && (
+            <div className="flex items-center justify-between p-3 bg-[#181c26] border border-[#232938] rounded-lg">
+              <div>
+                <div className="text-xs font-semibold text-amber-400">Apply Master EQ Curve to Stems</div>
+                <div className="text-[11px] text-neutral-400">
+                  Bake active 6-band parametric EQ and stereo width directly into exported files
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setApplyMasterEq(!applyMasterEq)}
+                className={`w-11 h-6 flex items-center rounded-full p-1 transition-colors ${
+                  applyMasterEq ? 'bg-amber-500' : 'bg-neutral-800'
+                }`}
+              >
+                <div
+                  className={`bg-neutral-950 w-4 h-4 rounded-full transition-transform ${
+                    applyMasterEq ? 'translate-x-5' : 'translate-x-0'
+                  }`}
+                />
+              </button>
+            </div>
+          )}
 
           {/* Output directory for local python engine */}
           {isBackendConnected && (

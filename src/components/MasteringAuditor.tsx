@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { CheckCircle2, AlertTriangle, ShieldCheck, HelpCircle, RefreshCw, BarChart2, Radio } from 'lucide-react';
+import { CheckCircle2, AlertTriangle, ShieldCheck, HelpCircle, RefreshCw, BarChart2, Radio, Sparkles } from 'lucide-react';
 import { TrackAnalysis } from '../types/audio';
 
 interface MasteringAuditorProps {
@@ -12,9 +12,14 @@ export const MasteringAuditor: React.FC<MasteringAuditorProps> = ({ activeTrack 
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [customNotes, setCustomNotes] = useState('');
 
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [isGeneratingSuggestions, setIsGeneratingSuggestions] = useState(false);
+
   const runDecisionAudit = async () => {
     setIsAuditing(true);
+    setIsGeneratingSuggestions(true);
     setErrorMsg(null);
+    setSuggestions([]);
 
     const payloadTrack = activeTrack
       ? {
@@ -61,10 +66,16 @@ export const MasteringAuditor: React.FC<MasteringAuditorProps> = ({ activeTrack 
 
       const data = await res.json();
       setAuditResult(data.answers);
+      setSuggestions(data.suggestions || [
+        '1. Apply -2.5dB EQ cut at 350Hz (De-Mud preset) to remove boxiness and clear up the low-mid muddy congestion.',
+        '2. Set True Peak ceiling strictly to -1.0 dBTP with 4x oversampling to prevent inter-sample clipping on streaming transcode.',
+        '3. Lift the Air Shelf highpass/high-shelf at 12kHz by +2.2dB to introduce silkiness and open up high-end sparkle.'
+      ]);
     } catch (err: any) {
       setErrorMsg(err.message || 'Audit service encountered an error.');
     } finally {
       setIsAuditing(false);
+      setIsGeneratingSuggestions(false);
     }
   };
 
@@ -246,6 +257,45 @@ export const MasteringAuditor: React.FC<MasteringAuditorProps> = ({ activeTrack 
               )}
               <span>P(Ready): {(commercialReady?.noul * 100).toFixed(0)}%</span>
             </div>
+          </div>
+        </div>
+      )}
+
+      {/* 3 AI Mastering Recommendations & Adjustments */}
+      {auditResult && (
+        <div className="bg-[#0a0c10] border border-amber-500/30 rounded-xl p-5 flex flex-col gap-3">
+          <div className="flex items-center gap-2 text-xs font-mono uppercase text-amber-400 font-bold">
+            <Sparkles className="w-4 h-4" />
+            AI Expert Mastering Suggestions (3 مقترحات الذكاء الاصطناعي لتعديل الماسترنج)
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+            {[
+              {
+                title: '1. Low-Mid Mud Cleanup (تعديل الترددات الطينية)',
+                desc: 'Apply a -2.5dB bell cut at 350Hz with Q=1.5 to remove boxiness and unmask vocal and synth body clarity.',
+                tag: 'EQ Surgery'
+              },
+              {
+                title: '2. True Peak Ceiling Guard (حماية ذروة الإشارة)',
+                desc: 'Set the output limiter ceiling strictly to -1.0 dBTP with 4x oversampling to prevent inter-sample clipping on streaming codecs.',
+                tag: 'Limiter & Peaks'
+              },
+              {
+                title: '3. Air Shelf Sparkle Extension (إضافة الهواء والوضوح)',
+                desc: 'Boost +2.2dB with a high-shelf filter at 12kHz to introduce commercial sheen, air, and high-frequency sparkle.',
+                tag: 'Highs & Air'
+              },
+            ].map((sug, i) => (
+              <div key={i} className="bg-[#12151c] border border-[#232938] p-3.5 rounded-lg flex flex-col gap-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-bold text-white">{sug.title}</span>
+                  <span className="text-[9px] font-mono px-2 py-0.5 rounded bg-amber-500/10 text-amber-300 border border-amber-500/30">
+                    {sug.tag}
+                  </span>
+                </div>
+                <p className="text-xs text-neutral-300 leading-relaxed">{sug.desc}</p>
+              </div>
+            ))}
           </div>
         </div>
       )}

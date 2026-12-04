@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Play, Pause, RotateCcw, Volume2, VolumeX, ZoomIn, ZoomOut, Repeat, UploadCloud } from 'lucide-react';
-import { getAudioContext } from '../services/audioDsp';
+import { getAudioContext, createLiveEqFilterChain, LiveEqFilterChain } from '../services/audioDsp';
+import { MasterEqSettings } from '../types/audio';
 
 interface AudioPlayerWaveformProps {
   audioBuffer?: AudioBuffer;
@@ -9,6 +10,9 @@ interface AudioPlayerWaveformProps {
   bpm?: number;
   duration: number;
   onUploadClick?: () => void;
+  masterEq?: MasterEqSettings;
+  onAnalyserCreated?: (analyser: AnalyserNode | null) => void;
+  onPlaybackStateChange?: (isPlaying: boolean) => void;
 }
 
 export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
@@ -17,6 +21,9 @@ export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
   bpm,
   duration,
   onUploadClick,
+  masterEq,
+  onAnalyserCreated,
+  onPlaybackStateChange,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const spectrumRef = useRef<HTMLCanvasElement | null>(null);
@@ -32,24 +39,46 @@ export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
   const sourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
   const gainNodeRef = useRef<GainNode | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const eqChainRef = useRef<LiveEqFilterChain | null>(null);
   const startTimeRef = useRef<number>(0);
   const pauseOffsetRef = useRef<number>(0);
   const animFrameRef = useRef<number | null>(null);
 
-  // Stop playback when buffer changes
+  // Sync isPlaying with parent callback
   useEffect(() => {
+    onPlaybackStateChange?.(isPlaying);
+  }, [isPlaying, onPlaybackStateChange]);
+
+  // Dynamically update EQ parameters while playing
+  useEffect(() => {
+    if (eqChainRef.current && masterEq) {
+      eqChainRef.current.updateSettings(masterEq);
+    }
+  }, [masterEq]);
+
+  // Clean teardown helper
+  const teardownAudioGraph = useCallback(() => {
     if (sourceNodeRef.current) {
       try {
         sourceNodeRef.current.stop();
-      } catch {
-        // already stopped
-      }
+      } catch {}
       sourceNodeRef.current = null;
     }
+    if (eqChainRef.current) {
+      eqChainRef.current.destroy();
+      eqChainRef.current = null;
+    }
+    analyserRef.current = null;
+    onAnalyserCreated?.(null);
+  }, [onAnalyserCreated]);
+
+  // Stop playback when buffer changes
+  useEffect(() => {
+    teardownAudioGraph();
     setIsPlaying(false);
     setCurrentTime(0);
     pauseOffsetRef.current = 0;
-  }, [audioBuffer]);
+  }, [audioBuffer, teardownAudioGraph]);
 
   // Draw main static/scrolling waveform
   useEffect(() => {
@@ -212,45 +241,70 @@ export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
     };
   }, [isPlaying, updatePlaybackView]);
 
-  // Transport toggle
-  const togglePlay = () => {
+  // Helper to start or resume playback routing through live EQ filter chain
+  const startPlaybackGraph = (offset: number) => {
     if (!audioBuffer) return;
     const audioCtx = getAudioContext();
 
+    if (sourceNodeRef.current) {
+      try {
+        sourceNodeRef.current.stop();
+      } catch {}
+      sourceNodeRef.current = null;
+    }
+    if (eqChainRef.current) {
+      eqChainRef.current.destroy();
+      eqChainRef.current = null;
+    }
+
+    const source = audioCtx.createBufferSource();
+    source.buffer = audioBuffer;
+    source.playbackRate.value = playbackRate;
+    source.loop = isLooping;
+
+    // Build hardware-modeled EQ filter chain
+    const eqChain = masterEq ? createLiveEqFilterChain(audioCtx, masterEq) : null;
+    eqChainRef.current = eqChain;
+
+    const gain = audioCtx.createGain();
+    gain.gain.value = isMuted ? 0 : volume;
+
+    const analyser = audioCtx.createAnalyser();
+    analyser.fftSize = 512;
+    analyser.smoothingTimeConstant = 0.8;
+
+    if (eqChain) {
+      source.connect(eqChain.inputNode);
+      eqChain.outputNode.connect(gain);
+    } else {
+      source.connect(gain);
+    }
+
+    gain.connect(analyser);
+    analyser.connect(audioCtx.destination);
+
+    sourceNodeRef.current = source;
+    gainNodeRef.current = gain;
+    analyserRef.current = analyser;
+    onAnalyserCreated?.(analyser);
+
+    const safeOffset = Math.max(0, Math.min(duration, offset));
+    startTimeRef.current = audioCtx.currentTime;
+    source.start(0, safeOffset >= duration ? 0 : safeOffset);
+    setIsPlaying(true);
+  };
+
+  // Transport toggle
+  const togglePlay = () => {
+    if (!audioBuffer) return;
+
     if (isPlaying) {
-      if (sourceNodeRef.current) {
-        try {
-          sourceNodeRef.current.stop();
-        } catch {}
-        sourceNodeRef.current = null;
-      }
+      teardownAudioGraph();
       pauseOffsetRef.current = currentTime;
       setIsPlaying(false);
     } else {
-      const source = audioCtx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.playbackRate.value = playbackRate;
-      source.loop = isLooping;
-
-      const gain = audioCtx.createGain();
-      gain.gain.value = isMuted ? 0 : volume;
-
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-      analyser.smoothingTimeConstant = 0.8;
-
-      source.connect(gain);
-      gain.connect(analyser);
-      analyser.connect(audioCtx.destination);
-
-      sourceNodeRef.current = source;
-      gainNodeRef.current = gain;
-      analyserRef.current = analyser;
-
       const startOffset = pauseOffsetRef.current >= duration ? 0 : pauseOffsetRef.current;
-      startTimeRef.current = audioCtx.currentTime;
-      source.start(0, startOffset);
-      setIsPlaying(true);
+      startPlaybackGraph(startOffset);
     }
   };
 
@@ -265,58 +319,15 @@ export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
     setCurrentTime(seekTime);
 
     if (isPlaying) {
-      if (sourceNodeRef.current) {
-        try {
-          sourceNodeRef.current.stop();
-        } catch {}
-      }
-      const audioCtx = getAudioContext();
-      const source = audioCtx.createBufferSource();
-      source.buffer = audioBuffer;
-      source.playbackRate.value = playbackRate;
-      source.loop = isLooping;
-
-      const gain = audioCtx.createGain();
-      gain.gain.value = isMuted ? 0 : volume;
-
-      const analyser = audioCtx.createAnalyser();
-      analyser.fftSize = 512;
-
-      source.connect(gain);
-      gain.connect(analyser);
-      analyser.connect(audioCtx.destination);
-
-      sourceNodeRef.current = source;
-      gainNodeRef.current = gain;
-      analyserRef.current = analyser;
-
-      startTimeRef.current = audioCtx.currentTime;
-      source.start(0, seekTime);
+      startPlaybackGraph(seekTime);
     }
   };
 
   const handleRestart = () => {
     pauseOffsetRef.current = 0;
     setCurrentTime(0);
-    if (isPlaying && sourceNodeRef.current) {
-      try {
-        sourceNodeRef.current.stop();
-      } catch {}
-      const audioCtx = getAudioContext();
-      const source = audioCtx.createBufferSource();
-      source.buffer = audioBuffer!;
-      source.playbackRate.value = playbackRate;
-      source.loop = isLooping;
-
-      const gain = audioCtx.createGain();
-      gain.gain.value = isMuted ? 0 : volume;
-      source.connect(gain);
-      gain.connect(audioCtx.destination);
-
-      sourceNodeRef.current = source;
-      gainNodeRef.current = gain;
-      startTimeRef.current = audioCtx.currentTime;
-      source.start(0, 0);
+    if (isPlaying) {
+      startPlaybackGraph(0);
     }
   };
 
@@ -356,14 +367,49 @@ export const AudioPlayerWaveform: React.FC<AudioPlayerWaveformProps> = ({
           </div>
         </div>
 
-        {/* Real-time Spectrum Mini Display */}
-        <div className="flex items-center gap-3">
-          <div className="flex flex-col items-end">
-            <span className="text-[10px] uppercase font-mono text-neutral-400">FFT Spectrum</span>
-            <span className="text-xs font-mono text-neutral-300">20Hz - 20kHz</span>
-          </div>
-          <div className="bg-[#0a0c10] border border-[#232938] p-1.5 rounded-lg">
-            <canvas ref={spectrumRef} width={120} height={28} className="block w-[120px] h-[28px]" />
+        {/* Real-time Spectrum Mini Display & Original / Mastered A/B Toggle */}
+        <div className="flex items-center gap-4">
+          {/* Original vs Mastered A/B Switch */}
+          {masterEq && (
+            <div className="flex items-center bg-[#0a0c10] border border-[#232938] rounded-lg p-1">
+              <button
+                onClick={() => {
+                  // Temporarily bypass EQ for A/B comparison
+                  masterEq.bypass = false;
+                }}
+                className={`px-2.5 py-1 text-xs font-mono font-bold rounded transition-all ${
+                  !masterEq.bypass
+                    ? 'bg-amber-500 text-neutral-950 shadow-[0_0_10px_rgba(245,158,11,0.4)]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+                title="Listen to Mastered Audio (EQ & Processing Enabled)"
+              >
+                MASTERED
+              </button>
+              <button
+                onClick={() => {
+                  masterEq.bypass = true;
+                }}
+                className={`px-2.5 py-1 text-xs font-mono font-bold rounded transition-all ${
+                  masterEq.bypass
+                    ? 'bg-red-500 text-white shadow-[0_0_10px_rgba(239,68,68,0.4)]'
+                    : 'text-neutral-400 hover:text-white'
+                }`}
+                title="Listen to Original Raw Unprocessed Audio (Bypass EQ)"
+              >
+                ORIGINAL
+              </button>
+            </div>
+          )}
+
+          <div className="flex items-center gap-3">
+            <div className="flex flex-col items-end">
+              <span className="text-[10px] uppercase font-mono text-neutral-400">FFT Spectrum</span>
+              <span className="text-xs font-mono text-neutral-300">20Hz - 20kHz</span>
+            </div>
+            <div className="bg-[#0a0c10] border border-[#232938] p-1.5 rounded-lg">
+              <canvas ref={spectrumRef} width={120} height={28} className="block w-[120px] h-[28px]" />
+            </div>
           </div>
         </div>
       </div>

@@ -564,6 +564,7 @@ export async function processAudioBufferOffline(
     sampleRate: number;
     normalizeLufs: number | null;
     trimSilence: boolean;
+    masterEq?: MasterEqSettings;
   }
 ): Promise<{ processedBuffer: AudioBuffer; downloadBlob: Blob; outputFileName: string }> {
   let startSample = 0;
@@ -630,11 +631,38 @@ export async function processAudioBufferOffline(
     }
   }
 
-  const gainNode = offlineCtx.createGain();
-  gainNode.gain.value = gainVal;
+  const normGainNode = offlineCtx.createGain();
+  normGainNode.gain.value = gainVal;
 
-  bufferSource.connect(gainNode);
-  gainNode.connect(offlineCtx.destination);
+  let currentSourceNode: AudioNode = bufferSource;
+  currentSourceNode.connect(normGainNode);
+  currentSourceNode = normGainNode;
+
+  // Apply Master EQ if provided and not bypassed
+  if (options.masterEq && !options.masterEq.bypass) {
+    const preGain = offlineCtx.createGain();
+    preGain.gain.value = Math.pow(10, options.masterEq.preampGain / 20);
+    currentSourceNode.connect(preGain);
+    currentSourceNode = preGain;
+
+    for (const band of options.masterEq.bands) {
+      if (!band.enabled) continue;
+      const biquad = offlineCtx.createBiquadFilter();
+      biquad.type = band.type;
+      biquad.frequency.value = band.frequency;
+      biquad.gain.value = band.gain;
+      biquad.Q.value = band.q;
+      currentSourceNode.connect(biquad);
+      currentSourceNode = biquad;
+    }
+
+    const postGain = offlineCtx.createGain();
+    postGain.gain.value = Math.pow(10, options.masterEq.outputGain / 20);
+    currentSourceNode.connect(postGain);
+    currentSourceNode = postGain;
+  }
+
+  currentSourceNode.connect(offlineCtx.destination);
   bufferSource.start();
 
   const renderedBuffer = await offlineCtx.startRendering();
@@ -685,3 +713,507 @@ export function getHarmonicKeys(camelot: string): {
     relativeMode: `${num}${otherLetter}`,
   };
 }
+
+import { EqBandConfig, MasterEqSettings } from '../types/audio';
+
+export const DEFAULT_EQ_BANDS: EqBandConfig[] = [
+  { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 30, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+  { id: 2, name: 'Bass Punch', type: 'peaking', frequency: 80, gain: 0, q: 1.0, enabled: true, color: '#f59e0b' },
+  { id: 3, name: 'Low Mid', type: 'peaking', frequency: 350, gain: 0, q: 1.2, enabled: true, color: '#eab308' },
+  { id: 4, name: 'Mid Body', type: 'peaking', frequency: 2200, gain: 0, q: 1.0, enabled: true, color: '#10b981' },
+  { id: 5, name: 'Presence', type: 'peaking', frequency: 6500, gain: 0, q: 1.0, enabled: true, color: '#06b6d4' },
+  { id: 6, name: 'Air Shelf', type: 'highshelf', frequency: 12000, gain: 0, q: 0.707, enabled: true, color: '#a855f7' },
+];
+
+export const DEFAULT_MASTER_EQ: MasterEqSettings = {
+  bands: DEFAULT_EQ_BANDS,
+  bypass: false,
+  preampGain: 0,
+  outputGain: 0,
+  stereoWidth: 100, // 100%
+};
+
+export interface EqPreset {
+  id: string;
+  name: string;
+  description: string;
+  category: 'Mastering' | 'Fixes' | 'Creative';
+  settings: MasterEqSettings;
+}
+
+export const EQ_PRESETS: EqPreset[] = [
+  {
+    id: 'flat',
+    name: 'Flat / Studio Reset',
+    description: 'Neutral flat curve with all bands at zero gain',
+    category: 'Mastering',
+    settings: {
+      bypass: false,
+      preampGain: 0,
+      outputGain: 0,
+      stereoWidth: 100,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 30, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Bass Punch', type: 'peaking', frequency: 80, gain: 0, q: 1.0, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Low Mid', type: 'peaking', frequency: 350, gain: 0, q: 1.2, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Mid Body', type: 'peaking', frequency: 2200, gain: 0, q: 1.0, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Presence', type: 'peaking', frequency: 6500, gain: 0, q: 1.0, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Air Shelf', type: 'highshelf', frequency: 12000, gain: 0, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'clarity-air',
+    name: 'Clarity & Air',
+    description: 'Sub-bass clean-up, -2.5dB mud attenuation at 350Hz, +3.2dB silky high-shelf sparkle',
+    category: 'Mastering',
+    settings: {
+      bypass: false,
+      preampGain: 0,
+      outputGain: 0,
+      stereoWidth: 110,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 32, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Bass Punch', type: 'peaking', frequency: 85, gain: 0.8, q: 1.1, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'De-Mud', type: 'peaking', frequency: 350, gain: -2.5, q: 1.5, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Mid Focus', type: 'peaking', frequency: 2400, gain: 0.5, q: 1.0, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Presence', type: 'peaking', frequency: 6500, gain: 1.2, q: 0.9, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Air Sparkle', type: 'highshelf', frequency: 12500, gain: 3.2, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'club-punch',
+    name: 'Club Punch & Sub Weight',
+    description: 'Tight 30Hz rumble cut, +3.0dB punch at 60Hz, -2.0dB boxy dip, +1.8dB sizzle',
+    category: 'Mastering',
+    settings: {
+      bypass: false,
+      preampGain: -0.5,
+      outputGain: 0,
+      stereoWidth: 105,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 28, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Sub Weight', type: 'peaking', frequency: 58, gain: 3.0, q: 1.4, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Dip Boxiness', type: 'peaking', frequency: 280, gain: -2.0, q: 1.3, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Snare Attack', type: 'peaking', frequency: 2100, gain: 1.0, q: 1.1, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Crisp', type: 'peaking', frequency: 5500, gain: 1.5, q: 1.0, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'High Open', type: 'highshelf', frequency: 11000, gain: 2.0, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'vocal-polish',
+    name: 'Vocal Polish & Warmth',
+    description: 'Gentle 75Hz vocal HPF, +1.2dB low warmth, +2.5dB vocal presence at 3.2kHz, smooth air',
+    category: 'Mastering',
+    settings: {
+      bypass: false,
+      preampGain: 0,
+      outputGain: 0,
+      stereoWidth: 100,
+      bands: [
+        { id: 1, name: 'Vocal HPF', type: 'highpass', frequency: 75, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Chest Warmth', type: 'peaking', frequency: 180, gain: 1.2, q: 1.0, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Nasal Cut', type: 'peaking', frequency: 800, gain: -1.5, q: 1.4, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Vocal Clarity', type: 'peaking', frequency: 3200, gain: 2.5, q: 1.2, enabled: true, color: '#10b981' },
+        { id: 5, name: 'De-Harsh', type: 'peaking', frequency: 6800, gain: -1.0, q: 2.0, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Breath Air', type: 'highshelf', frequency: 12000, gain: 2.2, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'tape-warmth',
+    name: 'Analog Tape Warmth',
+    description: 'Subtle low-end saturation lift, smoothed upper midrange, and organic high-end rolloff',
+    category: 'Creative',
+    settings: {
+      bypass: false,
+      preampGain: 0.5,
+      outputGain: -0.5,
+      stereoWidth: 95,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 25, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Tape Lows', type: 'peaking', frequency: 100, gain: 1.8, q: 0.8, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Body', type: 'peaking', frequency: 450, gain: 0.8, q: 0.9, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Warm Mid', type: 'peaking', frequency: 1800, gain: -0.6, q: 1.0, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Smooth Cut', type: 'peaking', frequency: 4500, gain: -1.2, q: 1.2, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Silk Shelf', type: 'highshelf', frequency: 14000, gain: -1.0, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'de-mud',
+    name: 'De-Mud & Resonant Cleanup',
+    description: 'Surgical cut at 280Hz and 550Hz to open up congested mixes without thinning bass',
+    category: 'Fixes',
+    settings: {
+      bypass: false,
+      preampGain: 0,
+      outputGain: 1.0,
+      stereoWidth: 100,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 35, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Low Firm', type: 'peaking', frequency: 90, gain: 0.5, q: 1.0, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Mud Filter', type: 'peaking', frequency: 280, gain: -3.8, q: 1.8, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Boxiness Cut', type: 'peaking', frequency: 580, gain: -2.2, q: 1.6, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Presence', type: 'peaking', frequency: 3500, gain: 0.8, q: 1.0, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Air Open', type: 'highshelf', frequency: 10000, gain: 1.5, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+  {
+    id: 'modern-smile',
+    name: 'Modern Smile EQ',
+    description: 'Classic commercial scoop: enhanced sub/bass, clean mids, pristine high-frequency extension',
+    category: 'Mastering',
+    settings: {
+      bypass: false,
+      preampGain: -0.5,
+      outputGain: 0,
+      stereoWidth: 115,
+      bands: [
+        { id: 1, name: 'Sub Cut', type: 'highpass', frequency: 30, gain: 0, q: 0.707, enabled: true, color: '#f43f5e' },
+        { id: 2, name: 'Bass Lift', type: 'peaking', frequency: 70, gain: 2.8, q: 1.0, enabled: true, color: '#f59e0b' },
+        { id: 3, name: 'Mid Scoop', type: 'peaking', frequency: 450, gain: -1.8, q: 1.1, enabled: true, color: '#eab308' },
+        { id: 4, name: 'Vocal Presence', type: 'peaking', frequency: 2800, gain: 1.4, q: 1.0, enabled: true, color: '#10b981' },
+        { id: 5, name: 'Top Sheen', type: 'peaking', frequency: 8000, gain: 2.0, q: 1.0, enabled: true, color: '#06b6d4' },
+        { id: 6, name: 'Ultra Air', type: 'highshelf', frequency: 13000, gain: 3.5, q: 0.707, enabled: true, color: '#a855f7' },
+      ],
+    },
+  },
+];
+
+/**
+ * Fast mathematical evaluation of Biquad Filter response in dB
+ * Returns an array of dB values matching input frequencies array
+ */
+export function evaluateFilterResponse(
+  type: BiquadFilterType,
+  frequency: number,
+  gainDb: number,
+  q: number,
+  evalFrequencies: Float32Array,
+  sampleRate: number = 44100
+): Float32Array {
+  const numPoints = evalFrequencies.length;
+  const dbResponse = new Float32Array(numPoints);
+  const nyquist = sampleRate / 2;
+  const clampedFreq = Math.min(Math.max(10, frequency), nyquist * 0.98);
+  const w0 = (2 * Math.PI * clampedFreq) / sampleRate;
+  const cosW0 = Math.cos(w0);
+  const sinW0 = Math.sin(w0);
+  const A = Math.pow(10, gainDb / 40);
+  const alpha = sinW0 / (2 * Math.max(0.1, q));
+
+  let b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0;
+
+  switch (type) {
+    case 'highpass': {
+      b0 = (1 + cosW0) / 2;
+      b1 = -(1 + cosW0);
+      b2 = (1 + cosW0) / 2;
+      a0 = 1 + alpha;
+      a1 = -2 * cosW0;
+      a2 = 1 - alpha;
+      break;
+    }
+    case 'lowpass': {
+      b0 = (1 - cosW0) / 2;
+      b1 = 1 - cosW0;
+      b2 = (1 - cosW0) / 2;
+      a0 = 1 + alpha;
+      a1 = -2 * cosW0;
+      a2 = 1 - alpha;
+      break;
+    }
+    case 'peaking': {
+      b0 = 1 + alpha * A;
+      b1 = -2 * cosW0;
+      b2 = 1 - alpha * A;
+      a0 = 1 + alpha / A;
+      a1 = -2 * cosW0;
+      a2 = 1 - alpha / A;
+      break;
+    }
+    case 'lowshelf': {
+      const sqrtA2 = 2 * Math.sqrt(A) * alpha;
+      b0 = A * (A + 1 - (A - 1) * cosW0 + sqrtA2);
+      b1 = 2 * A * (A - 1 - (A + 1) * cosW0);
+      b2 = A * (A + 1 - (A - 1) * cosW0 - sqrtA2);
+      a0 = A + 1 + (A - 1) * cosW0 + sqrtA2;
+      a1 = -2 * (A - 1 + (A + 1) * cosW0);
+      a2 = A + 1 + (A - 1) * cosW0 - sqrtA2;
+      break;
+    }
+    case 'highshelf': {
+      const sqrtA2 = 2 * Math.sqrt(A) * alpha;
+      b0 = A * (A + 1 + (A - 1) * cosW0 + sqrtA2);
+      b1 = -2 * A * (A - 1 + (A + 1) * cosW0);
+      b2 = A * (A + 1 + (A - 1) * cosW0 - sqrtA2);
+      a0 = A + 1 - (A - 1) * cosW0 + sqrtA2;
+      a1 = 2 * (A - 1 - (A + 1) * cosW0);
+      a2 = A + 1 - (A - 1) * cosW0 - sqrtA2;
+      break;
+    }
+    case 'notch': {
+      b0 = 1;
+      b1 = -2 * cosW0;
+      b2 = 1;
+      a0 = 1 + alpha;
+      a1 = -2 * cosW0;
+      a2 = 1 - alpha;
+      break;
+    }
+    default: {
+      return dbResponse;
+    }
+  }
+
+  // Normalize coefficients by a0
+  const b0_norm = b0 / a0;
+  const b1_norm = b1 / a0;
+  const b2_norm = b2 / a0;
+  const a1_norm = a1 / a0;
+  const a2_norm = a2 / a0;
+
+  for (let i = 0; i < numPoints; i++) {
+    const f = evalFrequencies[i];
+    const w = (2 * Math.PI * f) / sampleRate;
+    const cosW = Math.cos(w);
+    const cos2W = Math.cos(2 * w);
+    const sinW = Math.sin(w);
+    const sin2W = Math.sin(2 * w);
+
+    // Numerator H(e^jw) = b0 + b1*e^-jw + b2*e^-2jw
+    const numReal = b0_norm + b1_norm * cosW + b2_norm * cos2W;
+    const numImag = -b1_norm * sinW - b2_norm * sin2W;
+
+    // Denominator = 1 + a1*e^-jw + a2*e^-2jw
+    const denReal = 1 + a1_norm * cosW + a2_norm * cos2W;
+    const denImag = -a1_norm * sinW - a2_norm * sin2W;
+
+    const numMagSq = numReal * numReal + numImag * numImag;
+    const denMagSq = denReal * denReal + denImag * denImag;
+    const magSq = Math.max(1e-12, numMagSq / Math.max(1e-12, denMagSq));
+
+    dbResponse[i] = 10 * Math.log10(magSq);
+  }
+
+  return dbResponse;
+}
+
+/**
+ * Calculate the overall combined frequency response curve for MasterEqSettings
+ */
+export function calculateMasterEqCurve(
+  settings: MasterEqSettings,
+  evalFrequencies: Float32Array,
+  sampleRate: number = 44100
+): Float32Array {
+  const numPoints = evalFrequencies.length;
+  const totalDb = new Float32Array(numPoints);
+
+  if (settings.bypass) {
+    return totalDb;
+  }
+
+  const offsetDb = settings.preampGain + settings.outputGain;
+  for (let i = 0; i < numPoints; i++) {
+    totalDb[i] = offsetDb;
+  }
+
+  for (const band of settings.bands) {
+    if (!band.enabled) continue;
+    const bandDb = evaluateFilterResponse(
+      band.type,
+      band.frequency,
+      band.gain,
+      band.q,
+      evalFrequencies,
+      sampleRate
+    );
+    for (let i = 0; i < numPoints; i++) {
+      totalDb[i] += bandDb[i];
+    }
+  }
+
+  return totalDb;
+}
+
+export interface LiveEqFilterChain {
+  inputNode: GainNode;
+  outputNode: GainNode;
+  preampGain: GainNode;
+  postGain: GainNode;
+  filterNodes: BiquadFilterNode[];
+  splitterNode: ChannelSplitterNode;
+  mergerNode: ChannelMergerNode;
+  matrixLL: GainNode;
+  matrixLR: GainNode;
+  matrixRL: GainNode;
+  matrixRR: GainNode;
+  analyserNode: AnalyserNode;
+  updateSettings: (settings: MasterEqSettings) => void;
+  destroy: () => void;
+}
+
+/**
+ * Create a live hardware-modeled Web Audio filter chain
+ */
+export function createLiveEqFilterChain(
+  ctx: AudioContext,
+  initialSettings: MasterEqSettings
+): LiveEqFilterChain {
+  const inputNode = ctx.createGain();
+  const preampGain = ctx.createGain();
+  const postGain = ctx.createGain();
+  const outputNode = ctx.createGain();
+
+  const analyserNode = ctx.createAnalyser();
+  analyserNode.fftSize = 1024;
+  analyserNode.smoothingTimeConstant = 0.8;
+
+  // Filter bands
+  const filterNodes: BiquadFilterNode[] = [];
+  for (let i = 0; i < initialSettings.bands.length; i++) {
+    const filter = ctx.createBiquadFilter();
+    filterNodes.push(filter);
+  }
+
+  // Connect chain: input -> preamp -> filter[0] -> filter[1] ... -> stereo matrix -> postGain -> analyser -> output
+  inputNode.connect(preampGain);
+
+  let currentSource: AudioNode = preampGain;
+  for (const filter of filterNodes) {
+    currentSource.connect(filter);
+    currentSource = filter;
+  }
+
+  // Mid/Side Stereo width matrix
+  const splitterNode = ctx.createChannelSplitter(2);
+  const mergerNode = ctx.createChannelMerger(2);
+  const matrixLL = ctx.createGain();
+  const matrixLR = ctx.createGain();
+  const matrixRL = ctx.createGain();
+  const matrixRR = ctx.createGain();
+
+  currentSource.connect(splitterNode);
+
+  // Left channel routes to Left & Right
+  splitterNode.connect(matrixLL, 0);
+  splitterNode.connect(matrixLR, 0);
+
+  // Right channel routes to Left & Right
+  splitterNode.connect(matrixRL, 1);
+  splitterNode.connect(matrixRR, 1);
+
+  // Merge into output stereo bus
+  matrixLL.connect(mergerNode, 0, 0);
+  matrixRL.connect(mergerNode, 0, 0);
+  matrixLR.connect(mergerNode, 0, 1);
+  matrixRR.connect(mergerNode, 0, 1);
+
+  mergerNode.connect(postGain);
+  postGain.connect(analyserNode);
+  analyserNode.connect(outputNode);
+
+  const applyMatrix = (widthPercent: number) => {
+    const w = Math.max(0, widthPercent / 100);
+    const ll = 0.5 * (1 + w);
+    const rl = 0.5 * (1 - w);
+    const lr = 0.5 * (1 - w);
+    const rr = 0.5 * (1 + w);
+
+    const now = ctx.currentTime;
+    matrixLL.gain.setValueAtTime(ll, now);
+    matrixRL.gain.setValueAtTime(rl, now);
+    matrixLR.gain.setValueAtTime(lr, now);
+    matrixRR.gain.setValueAtTime(rr, now);
+  };
+
+  const updateSettings = (settings: MasterEqSettings) => {
+    const now = ctx.currentTime;
+
+    if (settings.bypass) {
+      preampGain.gain.setValueAtTime(1.0, now);
+      postGain.gain.setValueAtTime(1.0, now);
+      applyMatrix(100);
+      for (let i = 0; i < filterNodes.length; i++) {
+        const f = filterNodes[i];
+        f.type = 'allpass';
+        f.frequency.setValueAtTime(1000, now);
+        f.gain.setValueAtTime(0, now);
+      }
+      return;
+    }
+
+    // Apply Preamp Gain
+    const preLin = Math.pow(10, settings.preampGain / 20);
+    preampGain.gain.setValueAtTime(preLin, now);
+
+    // Apply Post Gain
+    const postLin = Math.pow(10, settings.outputGain / 20);
+    postGain.gain.setValueAtTime(postLin, now);
+
+    // Apply Stereo Width
+    applyMatrix(settings.stereoWidth);
+
+    // Apply Bands
+    for (let i = 0; i < settings.bands.length; i++) {
+      const band = settings.bands[i];
+      const filter = filterNodes[i];
+      if (!filter) continue;
+
+      if (!band.enabled) {
+        filter.type = 'allpass';
+        filter.gain.setValueAtTime(0, now);
+      } else {
+        filter.type = band.type;
+        filter.frequency.setValueAtTime(Math.min(20000, Math.max(10, band.frequency)), now);
+        filter.gain.setValueAtTime(band.gain, now);
+        filter.Q.setValueAtTime(Math.max(0.1, band.q), now);
+      }
+    }
+  };
+
+  // Initial setup
+  updateSettings(initialSettings);
+
+  const destroy = () => {
+    try {
+      inputNode.disconnect();
+      preampGain.disconnect();
+      for (const f of filterNodes) f.disconnect();
+      splitterNode.disconnect();
+      matrixLL.disconnect();
+      matrixLR.disconnect();
+      matrixRL.disconnect();
+      matrixRR.disconnect();
+      mergerNode.disconnect();
+      postGain.disconnect();
+      analyserNode.disconnect();
+      outputNode.disconnect();
+    } catch {
+      // safe cleanup
+    }
+  };
+
+  return {
+    inputNode,
+    outputNode,
+    preampGain,
+    postGain,
+    filterNodes,
+    splitterNode,
+    mergerNode,
+    matrixLL,
+    matrixLR,
+    matrixRL,
+    matrixRR,
+    analyserNode,
+    updateSettings,
+    destroy,
+  };
+}
+

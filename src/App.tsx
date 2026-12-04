@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import {
   Sliders,
+  SlidersHorizontal,
   Layers,
   Tag,
   Sparkles,
@@ -16,13 +17,15 @@ import {
   FileText,
   Bot,
 } from 'lucide-react';
-import { TrackAnalysis, BackendHealth } from './types/audio';
+import { TrackAnalysis, BackendHealth, MasterEqSettings } from './types/audio';
 import {
   analyzeAudioBuffer,
   getAudioContext,
+  DEFAULT_MASTER_EQ,
 } from './services/audioDsp';
 import { api } from './services/apiClient';
 import { AudioPlayerWaveform } from './components/AudioPlayerWaveform';
+import { ParametricMasterEQ } from './components/ParametricMasterEQ';
 import { LoudnessMeter } from './components/LoudnessMeter';
 import { KeyBpmDisplay } from './components/KeyBpmDisplay';
 import { BatchProcessorModal } from './components/BatchProcessorModal';
@@ -35,9 +38,13 @@ import { SemanticSearch } from './components/SemanticSearch';
 import { MusicGenerator } from './components/MusicGenerator';
 import { StudioChatbot } from './components/StudioChatbot';
 
+import { MixerConsole } from './components/MixerConsole';
+
 type WorkspaceTab =
   | 'all'
   | 'console'
+  | 'eq'
+  | 'mixer'
   | 'decisions'
   | 'music'
   | 'search'
@@ -53,6 +60,11 @@ export default function App() {
   const [selectedTrackId, setSelectedTrackId] = useState<string | null>(null);
   const [isLoadingStem, setIsLoadingStem] = useState(false);
   const [isDragging, setIsDragging] = useState(false);
+
+  // Master Parametric EQ state & audio analyzer bridge
+  const [masterEq, setMasterEq] = useState<MasterEqSettings>(DEFAULT_MASTER_EQ);
+  const [activeAnalyser, setActiveAnalyser] = useState<AnalyserNode | null>(null);
+  const [isPlaybackActive, setIsPlaybackActive] = useState<boolean>(false);
 
   // Backend connection status
   const [backendHealth, setBackendHealth] = useState<BackendHealth>({
@@ -171,10 +183,12 @@ export default function App() {
         </div>
 
         {/* Zone 2: Navigation Links (Single-Line scrollable) */}
-        <nav className="flex items-center gap-1 bg-[#12151c] border border-[#232938] p-1 rounded-xl overflow-x-auto max-w-[650px] shrink">
+        <nav className="flex items-center gap-1 bg-[#12151c] border border-[#232938] p-1 rounded-xl overflow-x-auto max-w-[760px] shrink">
           {[
             { id: 'all', label: 'Studio Rack', icon: LayoutGrid },
             { id: 'console', label: 'Console', icon: Sliders },
+            { id: 'eq', label: 'Master EQ', icon: SlidersHorizontal },
+            { id: 'mixer', label: 'Mixer', icon: Sliders },
             { id: 'decisions', label: 'AI Decisions', icon: ShieldCheck },
             { id: 'music', label: 'Lyria Music', icon: Music },
             { id: 'search', label: 'Smart Match', icon: Compass },
@@ -311,8 +325,18 @@ export default function App() {
           </div>
         )}
 
-        {/* Section 1: Mastering Console Components */}
-        {(activeTab === 'all' || activeTab === 'console') && (
+        {/* Section 1.5: Multi-Track Mixer Console */}
+        {(activeTab === 'all' || activeTab === 'mixer') && (
+          <MixerConsole
+            tracks={tracks}
+            onUploadClick={() => fileInputRef.current?.click()}
+            onSelectTrack={(id) => {
+              setSelectedTrackId(id);
+              setActiveTab('console');
+            }}
+          />
+        )}
+        {(activeTab === 'all' || activeTab === 'console' || activeTab === 'eq') && (
           <div className="flex flex-col gap-6">
             <AudioPlayerWaveform
               audioBuffer={activeTrack?.audioBuffer}
@@ -321,28 +345,40 @@ export default function App() {
               bpm={activeTrack?.bpm || 0}
               duration={activeTrack?.duration_sec || 0}
               onUploadClick={() => fileInputRef.current?.click()}
+              masterEq={masterEq}
+              onAnalyserCreated={setActiveAnalyser}
+              onPlaybackStateChange={setIsPlaybackActive}
             />
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-              <LoudnessMeter
-                integratedLufs={activeTrack ? activeTrack.integrated_lufs : -70}
-                truePeakDbtp={activeTrack ? activeTrack.true_peak_dbtp : -100}
-              />
+            <ParametricMasterEQ
+              settings={masterEq}
+              onChange={setMasterEq}
+              analyserNode={activeAnalyser}
+              isPlaying={isPlaybackActive}
+            />
 
-              <KeyBpmDisplay
-                bpm={activeTrack ? activeTrack.bpm : 0}
-                musicalKey={activeTrack ? activeTrack.musical_key : '—'}
-                camelotKey={activeTrack ? activeTrack.camelot_key : '—'}
-                confidence={activeTrack ? activeTrack.key_confidence : 0}
-                onBpmChange={(newBpm) => {
-                  if (activeTrack) {
-                    setTracks(prev =>
-                      prev.map(t => (t.id === activeTrack.id ? { ...t, bpm: newBpm } : t))
-                    );
-                  }
-                }}
-              />
-            </div>
+            {activeTab !== 'eq' && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+                <LoudnessMeter
+                  integratedLufs={activeTrack ? activeTrack.integrated_lufs : -70}
+                  truePeakDbtp={activeTrack ? activeTrack.true_peak_dbtp : -100}
+                />
+
+                <KeyBpmDisplay
+                  bpm={activeTrack ? activeTrack.bpm : 0}
+                  musicalKey={activeTrack ? activeTrack.musical_key : '—'}
+                  camelotKey={activeTrack ? activeTrack.camelot_key : '—'}
+                  confidence={activeTrack ? activeTrack.key_confidence : 0}
+                  onBpmChange={(newBpm) => {
+                    if (activeTrack) {
+                      setTracks(prev =>
+                        prev.map(t => (t.id === activeTrack.id ? { ...t, bpm: newBpm } : t))
+                      );
+                    }
+                  }}
+                />
+              </div>
+            )}
 
             {/* Technical Stream Telemetry */}
             <div className="bg-[#12151c] border border-[#232938] rounded-xl p-5 flex flex-col gap-4">
@@ -545,6 +581,7 @@ export default function App() {
         onClose={() => setIsBatchModalOpen(false)}
         tracks={tracks}
         isBackendConnected={backendHealth.status === 'ok'}
+        masterEq={masterEq}
       />
 
       {/* Backend Connector Modal */}
